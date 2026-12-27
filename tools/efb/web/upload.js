@@ -36,8 +36,14 @@
         try {
             const sendUrl = new URL(url);
             if (sendUrl.origin !== location.origin) { throw new Error('open this page from the code on the PC’s setup page again.'); }
-            const r = await fetch(sendUrl.pathname + sendUrl.search, { method: 'POST', body: f });
-            out.textContent = await r.text();
+            const r = await fetch(sendUrl.pathname + sendUrl.search, { method: 'POST', body: f, headers: { 'SR20-Open-Links': '1' } });
+            const said = await r.text(), link = /(\/pe#t=[A-Za-z0-9_-]+)\s*$/.exec(said);
+            out.textContent = link ? said.slice(0, said.lastIndexOf('http')).trim() + ' ' : said;
+            if (link) {       // PilotEdge filing is on: the same link the Shortcut opens
+                const a = document.createElement('a');
+                a.href = link[1]; a.textContent = 'Open the filing page';
+                out.appendChild(a);
+            }
         } catch (e) {
             out.textContent = 'Not sent: ' + e.message;
         }

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>File with PilotEdge</title><link rel="stylesheet" href="/app.css"></head>
+<body><main>
+<h1>Also file IFR with PilotEdge?</h1>
+<p id="state" class="muted">Starting…</p>
+<div id="strip" hidden>
+<div class="row"><label for="callsign">Callsign <span class="muted">as in your PilotEdge client</span></label><input id="callsign" maxlength="12" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+<div class="row two"><div><label>Aircraft</label><input value="SR20/G" disabled id="actype"></div>
+<div><label for="ktas">Speed, KTAS</label><input id="ktas" maxlength="3" inputmode="numeric"></div></div>
+<div class="row two"><div><label for="dep">Departure</label><input id="dep" maxlength="5" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+<div><label for="dest">Destination</label><input id="dest" maxlength="5" autocapitalize="characters" autocorrect="off" spellcheck="false"></div></div>
+<div class="row two"><div><label for="alt_ft">Altitude, ft</label><input id="alt_ft" maxlength="5" inputmode="numeric"></div>
+<div><label for="altn">Alternate <span class="muted">optional</span></label><input id="altn" maxlength="5" autocapitalize="characters" autocorrect="off" spellcheck="false"></div></div>
+<div class="row"><label for="route">Route</label><textarea id="route" rows="2" maxlength="400" autocapitalize="characters" autocorrect="off" spellcheck="false"></textarea></div>
+<div class="row"><label for="remarks">Remarks</label><textarea id="remarks" rows="2" maxlength="120" autocapitalize="characters" autocorrect="off" spellcheck="false"></textarea></div>
+<div class="row"><label>Weather you fly in</label>
+<div class="pick"><button id="wx-live" class="plain">Live</button><button id="wx-custom" class="plain">Custom</button></div></div>
+<p><button id="file">File</button> <button id="no" class="plain">Not now</button></p>
+</div>
+<p id="out" aria-live="polite"></p>
+<p class="muted">This sends the plan to PilotEdge under your account. It stays on file for 2 hours and cannot be withdrawn from here.
+A filed plan and your flight are visible to others on PilotEdge.</p>
+</main><script src="/pe.js"></script></body></html>

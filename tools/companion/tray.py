@@ -2,6 +2,7 @@
 
 The one visible handle on the Companion: right-click the SR20 icon by the clock.
     iPad setup...              opens the setup page (QR codes for the iPad)
+    PilotEdge sign-in...       the same page at its ATC network section (turn filing on, sign in / out)
     <feature>: <state>         five greyed rows, named for what the pilot sees, not the helper
     Sim: running / not running
     Start with Windows (tick)  the per-user Startup shortcut "SR20 Companion" (no admin)
@@ -152,7 +153,8 @@ class Tray:
     def _menu(self):
         import pystray
         M = pystray.MenuItem
-        items = [M("iPad setup…", lambda i, it: self.open_setup(), default=True), pystray.Menu.SEPARATOR,
+        items = [M("iPad setup…", lambda i, it: self.open_setup(), default=True),
+                 M("PilotEdge sign-in…", lambda i, it: self.open_setup("pilotedge")), pystray.Menu.SEPARATOR,
                  M(lambda it: headline(self.get_states()), None, enabled=False)]
         for name, label in FEATURES:
             items.append(M((lambda n: lambda it: status_row(n, self.get_states().get(n, "starting")))(name), None, enabled=False))

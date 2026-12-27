@@ -101,6 +101,19 @@ class Yoke:
         self.last_rx, self.silent_reported = time.time(), False
         self.sent = collections.deque(maxlen=40)   # (time, line): dumped to the log when the firmware goes silent
 
+    def heard(self):
+        """The yoke sent something."""
+        self.last_rx = time.time()
+        if self.silent_reported:
+            log(f"yoke talking again (after {getattr(self, 'reopens', 0)} port reopen(s))")
+            self.silent_reported = False
+
+    def unread(self, seconds):
+        """Time the loop was stuck waiting for the sim and read nothing: not the yoke's silence (2026-11-23 19:35: the
+        sim stalled, the feel change threw the waiting telemetry away, and the watch paused the sim in flight)."""
+        if seconds > 1:
+            self.last_rx += seconds
+
     def drain(self):
         """Read whatever the yoke has sent. Unread replies fill the CDC buffers and the firmware then blocks on its
         serial writes, slowing and finally freezing its HID reports (2026-10-24: axes dead in Windows until a power
@@ -110,10 +123,7 @@ class Yoke:
         n = self.s.in_waiting
         if n:
             data = self.s.read(n)
-            self.last_rx = time.time()
-            if self.silent_reported:
-                log(f"yoke talking again (after {getattr(self, 'reopens', 0)} port reopen(s))")
-                self.silent_reported = False
+            self.heard()
             self.rx_total += len(data)
             self.parse_temp(data)
             if time.time() - self.rx_logged > 600:
@@ -129,6 +139,8 @@ class Yoke:
         buf, end = b"", time.time() + wait
         while time.time() < end:
             buf += self.s.read(1024)
+        if buf:
+            self.heard()
         return buf.decode("ascii", "replace")
 
     def parse_temp(self, data):
@@ -240,6 +252,8 @@ class Yoke:
                 break
         time.sleep(0.05)
         buf += self.s.read(512)
+        if buf:
+            self.heard()
         txt = buf.decode("ascii", "replace")
         vals = {}
         for axis in ("Pitch", "Roll"):
@@ -545,6 +559,7 @@ def run(port=None, fake=False):
                     if v is None:
                         break
                 else:
+                    t_sim = time.time()
                     if sim.sm is None and time.time() >= next_try:
                         if not sim.connect():
                             next_try = time.time() + 5
@@ -552,6 +567,7 @@ def run(port=None, fake=False):
                     if v is None and sim.sm is not None:
                         log("sim stopped answering")
                         sim.close()
+                    yoke.unread(time.time() - t_sim)
                 # AP DISC bound to TOGGLE AUTOPILOT DISENGAGE latches AUTOPILOT DISENGAGED and the AP button is then
                 # ignored until AP DISC is pressed again (2026-10-26, docs/probes.md): treat it as a plain disconnect
                 if v and v.get("latch", 0) >= 0.5 and cfg["clear_disengage_latch"] and sim.sm is not None and time.time() - latch_t > 1:

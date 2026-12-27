@@ -10,3 +10,18 @@ button:disabled { opacity: .5; }
 a.button { display: inline-block; font-weight: 600; padding: 12px 34px; border-radius: 10px; background: var(--accent); color: #fff; text-decoration: none; font-size: 22px; }
 button.plain { background: transparent; color: var(--accent); border: 1px solid var(--accent); padding: 6px 14px; }
 code { word-break: break-all; font-size: 16px; }
+/* the PilotEdge filing page (pe.html) */
+.row { margin: 0 0 12px; }
+.row label { display: block; font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); margin-bottom: 3px; }
+.row label .muted { text-transform: none; font-weight: 400; letter-spacing: 0; font-size: 13px; }
+.row input, .row textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 20px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--muted); background: transparent; color: var(--fg); text-transform: uppercase; }
+.row input:disabled, .row textarea:disabled { opacity: .6; }
+.row.two { display: flex; gap: 12px; }
+.row.two > div { flex: 1 1 0; min-width: 0; }
+.pick { display: flex; gap: 12px; }
+.pick button { flex: 1 1 0; padding: 10px; }
+.pick button.on { background: var(--accent); color: #fff; }
+#file { font-size: 22px; font-weight: 600; padding: 12px 40px; margin-right: 12px; }
+#out.good { color: #19734a; }
+#out.bad { color: #a33a1c; }
+@media (prefers-color-scheme: dark) { #out.good { color: #4fd08a; } #out.bad { color: #ff8a65; } }

@@ -35,7 +35,34 @@
         setTimeout(() => { delete b.dataset.armed; b.textContent = 'Disconnect all iPads'; }, 4000);
         return false;
     }
+    // PilotEdge section: one route, the action in "do", values from data-value or the named inputs
+    async function pe(b) {
+        const d = b.dataset, body = new URLSearchParams({ nonce, do: d.do });
+        if (d.confirm && !d.armed) {
+            const old = b.textContent;
+            d.armed = '1'; b.textContent = d.confirm;
+            setTimeout(() => { delete d.armed; b.textContent = old; }, 4000);
+            return;
+        }
+        if (d.value !== undefined) { body.set('value', d.value); }
+        (d.fields || '').split(',').filter(Boolean).forEach(k => body.set(k, document.getElementById('pe-' + k).value.trim()));
+        b.disabled = true;
+        const label = b.textContent;
+        if (d.busy) { b.textContent = d.busy; }
+        const msg = document.getElementById('pe-msg');
+        try {
+            const r = await (await fetch('/setup/pe', { method: 'POST', body,
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).json();
+            if (r.ok || !msg) { location.hash = 'pilotedge'; location.reload(); return; }
+            msg.textContent = r.why || 'That did not work.';
+        } catch (e) {
+            if (msg) { msg.textContent = 'The SR20 Companion did not answer.'; }
+        }
+        b.disabled = false;
+        b.textContent = label;
+    }
     document.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
+        if (b.dataset.act === 'pe') { pe(b); return; }
         if (b.dataset.act === 'forget' && !confirmForget(b)) { return; }
         act(b.dataset.act, b);
     }));

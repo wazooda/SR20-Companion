@@ -8,6 +8,16 @@ TCP 47823 on all IPv4 interfaces, private source addresses only:
                                "SR20 setup" Shortcut (or the upload page) keeps and posts plans to from then on
     POST /v1/fpl?t=<token>     the .fpl as the raw body (or Authorization: Bearer <token>) -> a line of text for the
                                iPad: "Flight plan received: KSNA SLI KLGB. Press ENT on the MFD."
+                               With PilotEdge filing on, a second line. A sender that opens links says so with the
+                               header "SR20-Open-Links: 1" and gets "Also file IFR with PilotEdge?
+                               http://<host>/pe#t=<ticket>" (docs/plans/pilotedge_filing.md 4). Any other sender only
+                               shows the text, so it gets PE_NOT_FILED and no question it could not answer.
+    GET  /pe, /pe.js           the filing page for that one plan (no data in it)
+    GET  /v1/pe/strip          Authorization: Bearer <ticket> -> the strip for the ticket's plan
+    POST /v1/pe/file           the same header, a JSON body of at most 2 KB with the edited fields -> the filing
+    GET  /v1/pe/op             the same header -> the filing's state
+                               The ticket: 128 bits, one plan, 15 minutes, one filing; a new upload replaces it. A
+                               wrong one counts toward the backoff. Never logged.
 
 The secret is shown only on the PC (the loopback setup page), lasts 30 minutes and may be used more than once in that
 time; "New code" ends it. Tokens are 32 random bytes, kept as SHA-256 hashes; "Forget all iPads" clears them. The home
@@ -45,6 +55,9 @@ SECRET_LEN = 10
 KEY_LEN = 8
 KEY_RE = re.compile(r"^/([A-Za-z0-9]{8})$")
 MAX_TOKENS = 20
+PE_NOT_FILED = "Nothing was sent to PilotEdge. To file, use PILOTEDGE on the Instructor Station."
+PE_BODY_MAX = 2048
+MSG_TICKET = "This filing link is no longer good (15 minutes, one plan). Send the flight plan again from ForeFlight."
 PAIR_MAX = 64
 BACKOFF_MAX_S = 60
 BACKOFF_TABLE = 256
@@ -218,6 +231,7 @@ class Lan:
         self.state = "not started"
         self.own = local_addresses()
         self.last_plan = None        # (ip, time, "KSNA SLI KLGB") for the setup page
+        self.pe = None               # pilotedge/service.Service when the helper has one (set by efb_server.run)
 
     def keep(self, data):
         if not self.inbox:
@@ -236,7 +250,8 @@ class Lan:
 
 PAGES = {"/": ("upload.html", "text/html; charset=utf-8"), "/app.js": ("upload.js", "text/javascript; charset=utf-8"),
          "/app.css": ("upload.css", "text/css; charset=utf-8"), "/connect": ("connect.html", "text/html; charset=utf-8"),
-         "/connect.js": ("connect.js", "text/javascript; charset=utf-8")}
+         "/connect.js": ("connect.js", "text/javascript; charset=utf-8"),
+         "/pe": ("pe.html", "text/html; charset=utf-8"), "/pe.js": ("pe.js", "text/javascript; charset=utf-8")}
 
 
 def _page_dir():
@@ -383,11 +398,29 @@ class LanHandler(http.server.BaseHTTPRequestHandler):
             left -= len(chunk)
         return data
 
+    def _pe(self, ip, call):
+        """A ticket route: -> call(service, ticket)'s answer as JSON; 401 (and the backoff) for a ticket that is
+        wrong, expired, replaced or used with the provider off."""
+        auth = self.headers.get("Authorization", "")
+        ticket = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        out = call(self.lan.pe, ticket) if self.lan.pe and ticket else None
+        if out is None:
+            self.lan.backoff.fail(ip)
+            self._send(401, MSG_TICKET)
+            return
+        self.lan.backoff.ok(ip)
+        self._send(200, json.dumps(out, separators=(",", ":")), "application/json", extra=[("Referrer-Policy", "no-referrer")])
+
     def do_GET(self):
-        if self._gate() is None:
+        ip = self._gate()
+        if ip is None:
             return
         path, _ = self._query()
-        if path == "/v1/ping":
+        if path == "/v1/pe/strip":
+            self._pe(ip, lambda pe, t: pe.ticket_strip(t))
+        elif path == "/v1/pe/op":
+            self._pe(ip, lambda pe, t: pe.ticket_op(t))
+        elif path == "/v1/ping":
             self._reached(self.client_address[0])
             self._send(200, json.dumps({"ok": True}), "application/json")
         elif path in PAGES:
@@ -454,10 +487,30 @@ class LanHandler(http.server.BaseHTTPRequestHandler):
             self.lan.offer(plan, f"iPad {ip}")
             route = " ".join(p["ident"] for p in plan["points"])
             self.lan.last_plan = (ip, time.time(), route)
+            ticket = self.lan.pe.new_ticket(plan) if self.lan.pe else ""
+            more = ""
+            if ticket and self.headers.get("SR20-Open-Links", "").strip() == "1":
+                more = f"\nAlso file IFR with PilotEdge? http://{self.headers.get('Host').strip()}/pe#t={ticket}"
+            elif ticket:
+                more = "\n" + PE_NOT_FILED
             if self.lan.mfd_alive():
-                self._send(200, f"Flight plan received: {route}. Press ENT on the MFD.")
+                self._send(200, f"Flight plan received: {route}. Press ENT on the MFD." + more)
             else:
-                self._send(200, f"Flight plan received: {route}. It will appear on the MFD once the sim is running.")
+                self._send(200, f"Flight plan received: {route}. It will appear on the MFD once the sim is running." + more)
+        elif path == "/v1/pe/file":
+            auth = self.headers.get("Authorization", "")
+            if not (self.lan.pe and auth.lower().startswith("bearer ") and self.lan.pe.ticket_op(auth[7:].strip()) is not None):
+                self._pe(ip, lambda pe, t: None)          # before the body is read
+                return
+            body = self._body(PE_BODY_MAX)
+            if body is None:
+                return
+            try:
+                strip = json.loads(body.decode("utf-8"))
+            except ValueError:
+                self._send(400, "That was not readable.")
+                return
+            self._pe(ip, lambda pe, t: pe.ticket_file(t, strip))
         else:
             self._send(404, "not found")
 

@@ -231,11 +231,74 @@ def context(ctx, pending):
     return {"addresses": addrs, "code": code, "key": key, "left_min": max(1, int(left // 60)),
             "lan": ctx.lan.state if ctx.lan else "not started", "heard": ctx.ipads.heard() if ctx.ipads else [],
             "last_plan": getattr(ctx.lan, "last_plan", None) if ctx.lan else None, "mfd": pending.mfd_alive(),
-            "settings_error": ctx.settings_error, "shortcut_url": getattr(ctx, "shortcut_url", None)}
+            "settings_error": ctx.settings_error, "shortcut_url": getattr(ctx, "shortcut_url", None),
+            "pe": ctx.pe.page() if getattr(ctx, "pe", None) else None}
 
 
 def _clock(t):
     return time.strftime("%I:%M %p", time.localtime(t)).lstrip("0")
+
+
+SIGNIN_TEXT = {"signed in": ("ok", "Signed in to PilotEdge."),
+               "signed out": ("bad", "Not signed in. Use <b>Sign in to PilotEdge</b> below."),
+               "no browser": ("bad", "No Microsoft Edge or Google Chrome was found on this PC."),
+               "unknown": ("bad", "PilotEdge's page didn't answer as expected. Check your internet connection and try again."),
+               "not checked": ("info", "Sign-in not checked yet. Press <b>Check</b>.")}
+
+
+def pe_section(pe):
+    """The ATC network section (docs/plans/pilotedge_filing.md 3.3): off by default; sign in / out; the defaults."""
+    e = html.escape
+    if pe is None:
+        return ""
+    if not pe["on"]:
+        return """<section id="pilotedge"><h2>ATC network</h2>
+<p>If you fly on <b>PilotEdge</b>, the SR20 can file your IFR flight plan with them for you: from the Instructor
+Station in the sim. Off unless you turn it on.</p>
+<p><button data-act="pe" data-do="provider" data-value="pilotedge">Turn on PilotEdge filing</button></p></section>"""
+    cls, text = SIGNIN_TEXT.get(pe["signin"], SIGNIN_TEXT["unknown"])
+    if pe["signin_open"]:
+        cls, text = "info", "The PilotEdge sign-in window is open. Sign in there (tick <b>Remember me</b>), close it, then press <b>Check</b>."
+    rows = [f'<li class="{cls}">{text}</li>']
+    last = pe["last"]
+    if last:
+        rows.append(f'<li class="ok">On file with PilotEdge: {e(last["callsign"])}, {e(last["dep"])} to {e(last["dest"])} at '
+                    f'{last["alt_ft"]:,} ft. PilotEdge keeps it about {max(1, last["left_min"])} more minutes.</li>')
+    new = pe["newest"]
+    if new and new["state"] not in ("filed", "pending", "submitting"):
+        rows.append(f'<li class="bad">Last filing at {e(_clock(new["time"]))}: {e(new["message"] or new["state"])}</li>')
+
+    air = pe.get("airspace") or {}
+    if air.get("ok"):
+        rows.append(f'<li class="ok">Airspace data for the pop-up spot check: FAA, downloaded {e(air["date"])}.</li>')
+    else:
+        rows.append('<li class="info">Airspace data for the pop-up spot check: ' + ("downloading from the FAA…" if air.get("loading") else
+                    "not downloaded yet (needs an internet connection; it is tried again every 10 minutes).") + '</li>')
+
+    def pick(do, value, label, cur):
+        return f'<button data-act="pe" data-do="{do}" data-value="{value}"{" disabled" if cur == value else ""}>{label}</button>'
+
+    return f"""<section id="pilotedge"><h2>ATC network: PilotEdge</h2>
+<p>The Instructor Station in the sim has a <b>PILOTEDGE</b> key: it shows your flight plan as PilotEdge's filing form
+and files it for you. You sign in once here; the SR20 Companion never sees or keeps your password.</p>
+<ul class="status">{''.join(rows)}</ul>
+<p><button data-act="pe" data-do="check" data-busy="Checking…">Check</button>
+<button data-act="pe" data-do="signin">Sign in to PilotEdge</button>
+<button data-act="pe" data-do="signout" data-confirm="Click again to sign out">Sign out</button></p>
+<p class="muted">Sign in opens PilotEdge's own page in a separate browser window kept only for this. Sign out deletes
+that window's saved data from this PC.</p>
+<h3>Your defaults</h3>
+<p><label>Callsign, as in your PilotEdge client <input id="pe-callsign" maxlength="12" size="10" value="{e(pe["callsign"])}"
+placeholder="from the sim"></label>
+<label>Cruise speed <input id="pe-ktas" maxlength="3" size="4" value="{pe["ktas"]}"> KTAS</label>
+<label>Equipment <input id="pe-equip" maxlength="1" size="2" value="{e(pe["equip"])}"></label>
+<button data-act="pe" data-do="defaults" data-fields="callsign,ktas,equip">Save</button></p>
+<p class="muted">Leave the callsign empty to use the tail number you typed in the sim.</p>
+<p>Subscription: {pick("coverage", "zla", "Los Angeles (ZLA)", pe["coverage"])}
+{pick("coverage", "west", "ZLA + Western US", pe["coverage"])}</p>
+<p><button data-act="pe" data-do="provider" data-value="none">Turn off PilotEdge filing</button></p>
+<p class="muted">A filed plan and your flight are visible to others on PilotEdge. Not affiliated with PilotEdge.</p>
+<p id="pe-msg" class="bad"></p></section>"""
 
 
 def page(c, nonce):
@@ -324,6 +387,8 @@ The iPad shows <b>SR20 is set up</b>.</p></div>
 <section><h2>Windows firewall</h2><div id="fw" class="muted">Checking…</div>
 <p><button data-act="fix-firewall" id="fix" hidden>Let the SR20 Companion receive on my home network</button></p></section>
 
+{pe_section(c.get("pe"))}
+
 <section><h2>If it doesn't work</h2><dl class="help">
 <dt>"The request timed out"</dt>
 <dd>The iPad can't reach this PC. Check that the SR20 Companion is running and that both are on the same Wi-Fi (guest
@@ -378,7 +443,28 @@ def get(path, q, ctx, pending):
     return 404, b"not found", "text/plain", ()
 
 
-def post(path, ctx):
+def post_pe(pe, form):
+    do = form.get("do")
+    if pe is None:
+        return {"ok": False, "why": "PilotEdge filing is not available in this build."}
+    if do == "provider":
+        return pe.configure({"provider": form.get("value")})
+    if do == "coverage":
+        return pe.configure({"coverage": form.get("value")})
+    if do == "defaults":
+        return pe.configure({k: form.get(k, "") for k in ("callsign", "ktas", "equip")})
+    if do == "check":
+        return pe.check()
+    if do == "signin":
+        return pe.open_signin()
+    if do == "signout":
+        return pe.sign_out()
+    return {"ok": False, "why": "unknown action"}
+
+
+def post(path, ctx, form=None):
+    if path == "/setup/pe":
+        return post_pe(getattr(ctx, "pe", None), form or {})
     if path == "/setup/new-code":
         ctx.pairing.current_secret(new=True)
         return {"ok": True}

@@ -46,6 +46,7 @@ from urllib.parse import parse_qs
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))   # tools/ for probe_electrical, sim_batch
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "pilotedge"))   # filing, browser, service
 LOGDIR = os.path.join(os.environ["SR20_LOGDIR"], "efb") if os.environ.get("SR20_LOGDIR") else os.path.join(HERE, "logs")
 DATA = os.path.join(os.environ["SR20_DATA"], "efb") if os.environ.get("SR20_DATA") else os.path.join(HERE, "data")
 
@@ -322,6 +323,8 @@ def describe(seq, plan, source):
 
 def offer(plan, source):
     describe(PENDING.put(plan, source), plan, source)
+    if CTX.pe:
+        CTX.pe.note_plan(plan)
 
 
 def take_file(path):
@@ -341,6 +344,7 @@ class Ctx:
     lan = None
     ipads = None
     settings_error = None
+    pe = None                # pilotedge/service.Service: filing with PilotEdge (off until turned on in /setup)
     nonce = secrets.token_urlsafe(16)
     origins_logged = set()
 
@@ -414,6 +418,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json({"ok": False, "why": "result"}, 400, cors=True)
                 return
             self._json({"ok": PENDING.ack(q.get("seq", "")[:40], result, q.get("why", "")[:200])}, cors=True)
+        elif path.startswith("/v1/pe/"):
+            if not self._mfd_ok():
+                self._json({"ok": False, "why": "origin"}, 403)
+                return
+            pe = CTX.pe
+            if pe is None:
+                self._json({"on": False}, cors=True)
+            elif path == "/v1/pe/state":
+                self._json(pe.state(), cors=True)
+            elif path == "/v1/pe/strip":
+                self._json(pe.strip({k: v[:200] for k, v in q.items()}), cors=True)
+            elif path == "/v1/pe/op":
+                self._json(pe.op(q.get("id", "")), cors=True)
+            elif path == "/v1/pe/spawn":
+                self._json(pe.spawn({k: v[:24] for k, v in q.items()}), cors=True)
+            else:
+                self._json({"ok": False}, 404, cors=True)
         elif path == "/v1/alive":
             self._json({"ok": True})
         elif path.startswith("/setup"):
@@ -431,6 +452,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json({"ok": False, "why": "host"}, 403)
             return
         path = self.path.partition("?")[0]
+        if path == "/v1/pe/file":
+            self._pe_file()
+            return
         if not path.startswith("/setup/") or self.headers.get("Origin") not in SETUP_ORIGINS or not self._page_ok():
             self._json({"ok": False, "why": "origin"}, 403)
             return
@@ -442,13 +466,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json({"ok": False, "why": "length"}, 400)
             return
         body = self.rfile.read(n).decode("utf-8", "replace")
-        nonce = {k: v[0] for k, v in parse_qs(body).items()}.get("nonce", "")
+        form = {k: v[0] for k, v in parse_qs(body, keep_blank_values=True).items()}
+        nonce = form.pop("nonce", "")
         import hmac
         if not hmac.compare_digest(nonce.encode(), CTX.nonce.encode()):
             self._json({"ok": False, "why": "nonce"}, 403)
             return
         import efb_setup
-        self._json(efb_setup.post(path, CTX))
+        self._json(efb_setup.post(path, CTX, form))
+
+    def _pe_file(self):
+        """The in-sim panel files a strip: the instruments' origin only (a browser page always sends its Origin with a
+        POST, so no web page can file), a small JSON body sent as text (no preflight)."""
+        if not self._mfd_ok():
+            self._json({"ok": False, "why": "origin"}, 403)
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = -1
+        if not 0 < n <= 4096:
+            self._json({"ok": False, "why": "length"}, 400, cors=True)
+            return
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError:
+            self._json({"ok": False, "why": "json"}, 400, cors=True)
+            return
+        self._json(CTX.pe.file(body) if CTX.pe else {"ok": False, "why": "off"}, cors=True)
 
     def log_message(self, *a):
         pass
@@ -491,8 +536,18 @@ def run(map_on=None, folder=None):
     start_http()
     ipads = Ipads(state)
     CTX.ipads = ipads
+    try:
+        import airspace as pe_airspace
+        import service as pe_service
+        CTX.pe = pe_service.Service(os.path.join(os.path.dirname(DATA), "pilotedge") if os.environ.get("SR20_DATA")
+                                    else os.path.join(os.path.dirname(HERE), "pilotedge", "data"), log=log,
+                                    air_refresh=pe_airspace.refresh, ground=pe_service.taws_ground)
+        log(f"PilotEdge filing {'on' if CTX.pe.on() else 'off'}")
+    except Exception as e:  # noqa: BLE001
+        log(f"PilotEdge filing not available ({e.__class__.__name__}: {e})")
     CTX.pairing = efb_lan.Pairing(os.path.join(DATA, "efb_tokens.json"), log=log)
     CTX.lan = efb_lan.Lan(CTX.pairing, offer, PENDING.mfd_alive, log=log, inbox=os.path.join(DATA, "efb_inbox"))
+    CTX.lan.pe = CTX.pe
     if settings["lan_upload"]:
         efb_lan.start(CTX.lan)
     else:

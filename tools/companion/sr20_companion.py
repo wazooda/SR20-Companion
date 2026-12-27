@@ -327,8 +327,8 @@ def helper_states(kids, yoke_present_now, yoke_enabled=True):
     return out
 
 
-def open_ipad_page():
-    open_ipad_setup()      # falls back to the "start the Companion" page when the iPad helper isn't answering
+def open_ipad_page(section=""):
+    open_ipad_setup(section)      # falls back to the "start the Companion" page when the iPad helper isn't answering
 
 
 def supervise(with_sim, background=False):
@@ -543,7 +543,7 @@ def status():
     print("\n".join(lines))
 
 
-def open_ipad_setup():
+def open_ipad_setup(section=""):
     """The setup page is served by the running EFB helper on loopback; without it, a page that says to start the
     Companion. (Not the mutex: single_instance() creates it.)"""
     import pathlib
@@ -556,7 +556,7 @@ def open_ipad_setup():
     except OSError:
         alive = False
     if alive:
-        webbrowser.open("http://127.0.0.1:47822/setup")
+        webbrowser.open("http://127.0.0.1:47822/setup" + ("#" + section if section else ""))
     else:
         page = os.path.join(BUNDLE if FROZEN else os.path.join(TOOLS, "efb"), "web", "not_running.html")
         webbrowser.open(pathlib.Path(page).as_uri())

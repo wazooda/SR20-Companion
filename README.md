@@ -44,4 +44,4 @@ GNU Affero General Public License v3.0 (see `LICENSE`), because it uses the AGPL
 provided under COPERNICUS by the EU and ESA; FAA Digital Obstacle File (public domain); taxiway names
 (c) OpenStreetMap contributors (ODbL). Not affiliated with Cirrus, Garmin, Microsoft or Asobo.
 
-This snapshot: SR20 Realism Mod 1.0.0 (4588c7f).
+This snapshot: SR20 Realism Mod 1.1.0 (c752b84).

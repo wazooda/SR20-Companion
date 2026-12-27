@@ -130,6 +130,22 @@ def terrain_max(dem, lat, lon, hdg):
     return float(np.max(v)) / F.FT_M, None
 
 
+def ground_ft(dem, lat, lon):
+    """Ground elevation (ft MSL) under one point: (ft, None) or (None, why). A tile not loaded yet is queued."""
+    import numpy as np
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None, "bad-request"
+    if dem is None:
+        return None, "no-dem"
+    v = dem.lookup(np.array([lat]), np.array([lon]), pooled=False)
+    if np.isnan(v).any():
+        dem.prefetch(lat, lon, 3)
+        return None, "loading"
+    return float(v[0]) / F.FT_M, None
+
+
 class CellsHandler(http.server.BaseHTTPRequestHandler):
     def _json(self, obj):
         data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
@@ -153,6 +169,12 @@ class CellsHandler(http.server.BaseHTTPRequestHandler):
                 return
             mx, why = terrain_max(DEM, lat, lon, hdg)
             self._json({"id": q.get("id"), "ok": mx is not None, "max_ft": mx, "why": why})
+            return
+        if path == "/ground":       # the ground under one point (the PilotEdge spot check); terrain_max is the highest around
+            from urllib.parse import parse_qs
+            q = {k: v[0] for k, v in parse_qs(query).items()}
+            ft, why = ground_ft(DEM, q.get("lat"), q.get("lon"))
+            self._json({"ok": ft is not None, "ft": ft, "why": why})
             return
         if path == "/prefetch":
             from urllib.parse import parse_qs

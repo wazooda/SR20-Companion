@@ -89,13 +89,15 @@ with tempfile.TemporaryDirectory() as td:
 try:
     import queue
     import pystray  # noqa: F401
-    q = queue.Queue()
-    tr = T.Tray(q, lambda: {"taws": "on", "glide": "starting", "surfacewatch": "on", "efb": "on", "yoke": "on"}, lambda: True, False, sys.executable, "x.py", ".", lambda: None)
+    q, opened = queue.Queue(), []
+    tr = T.Tray(q, lambda: {"taws": "on", "glide": "starting", "surfacewatch": "on", "efb": "on", "yoke": "on"}, lambda: True, False, sys.executable, "x.py", ".", lambda *a: opened.append(a))
     menu = tr._menu()
     texts = [i.text if isinstance(i.text, str) else i.text(i) for i in menu.items if i is not pystray.Menu.SEPARATOR]
     ok("iPad setup…" in texts and "\u2713  Terrain alerts (TAWS)" in texts and "\u2713  Sim running" in texts
        and "\u2026  Glide ring (starting)" in texts and "Quit SR20 Companion" in texts and "Starting up\u2026" in texts,
        "menu built: " + str(texts))
+    [i for i in menu.items if getattr(i, "text", "") == "PilotEdge sign-in…"][0](None)
+    ok(opened == [("pilotedge",)], "PilotEdge sign-in opens the setup page at its section")
     [i for i in menu.items if getattr(i, "text", "") == "Quit SR20 Companion"][0](None)
     ok(q.get_nowait() == "quit", "Quit only queues a command for the supervisor")
     ok(tr._end_session(0, 0) == 0 and q.empty(), "a cancelled log-off does nothing")
